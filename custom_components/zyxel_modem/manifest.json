@@ -1,0 +1,12 @@
+{
+  "domain": "zyxel_modem",
+  "name": "Zyxel Modem",
+  "codeowners": ["@antoshka"],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/antoshka/zyxel",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/antoshka/zyxel/issues",
+  "requirements": ["aiohttp>=3.8.0", "pycryptodome>=3.15.0"],
+  "version": "1.0.0"
+}

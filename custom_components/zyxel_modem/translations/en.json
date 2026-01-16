@@ -1,0 +1,35 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Zyxel Modem Configuration",
+        "description": "Configure your Zyxel modem connection",
+        "data": {
+          "host": "IP Address",
+          "username": "Username",
+          "password": "Password",
+          "scan_interval": "Update Interval (seconds)",
+          "ifname_contains": "Interface Name Filter (optional)"
+        }
+      }
+    },
+    "error": {
+      "auth_failed": "Authentication failed. Check your credentials.",
+      "cannot_connect": "Unable to connect to the modem. Check the IP address and network connection."
+    },
+    "abort": {
+      "already_configured": "This modem is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Zyxel Modem Options",
+        "description": "Configure update interval",
+        "data": {
+          "scan_interval": "Update Interval (seconds)"
+        }
+      }
+    }
+  }
+}
