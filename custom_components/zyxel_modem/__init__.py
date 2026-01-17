@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import ZyxelModemAPI, ZyxelModemAPIError
-from .const import DEFAULT_SCAN_INTERVAL, DOMAIN
+from .const import CONF_INTERFACE, DEFAULT_INTERFACE, DEFAULT_SCAN_INTERVAL, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -26,9 +26,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     scan_interval = entry.options.get(
         CONF_SCAN_INTERVAL, entry.data.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
     )
-    ifname_contains = entry.data.get("ifname_contains")
+    selected_interface = entry.options.get(
+        CONF_INTERFACE, entry.data.get(CONF_INTERFACE, DEFAULT_INTERFACE)
+    )
 
-    api = ZyxelModemAPI(host, username, password, ifname_contains)
+    api = ZyxelModemAPI(host, username, password, selected_interface)
 
     # Fetch system info once at startup (model, firmware, etc)
     system_info = {}

@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import time
+from dataclasses import dataclass
 from typing import Any
 
 import aiohttp
@@ -22,20 +23,30 @@ class ZyxelModemAPIError(Exception):
     """Exception for Zyxel Modem API errors."""
 
 
+@dataclass
+class Measurement:
+    """Traffic measurement at a point in time."""
+    rx: int
+    tx: int
+    timestamp: float
+
+
 class ZyxelModemAPI:
     """Zyxel Modem API client."""
 
     def __init__(
-        self, host: str, username: str, password: str, ifname_contains: str | None = None
+        self, host: str, username: str, password: str, selected_interface: str
     ) -> None:
         """Initialize the API client."""
         self.host = host
         self.username = username
         self.password = password
-        self.ifname_contains = ifname_contains
+        self.selected_interface = selected_interface
         self.base_url = f"http://{host}"
         self._session: aiohttp.ClientSession | None = None
         self._aes_key: bytes | None = None
+        # Store previous measurement for rate calculation
+        self._prev_measurement: Measurement | None = None
 
     async def _get_session(self) -> aiohttp.ClientSession:
         """Get or create aiohttp session."""
@@ -391,6 +402,50 @@ class ZyxelModemAPI:
             return None
         return self._get_bytes(entry)
 
+    def _find_interface_by_name(
+        self, obj0: dict[str, Any], ifname: str
+    ) -> tuple[str, int, int, int] | None:
+        """Find interface by name and return its counters."""
+        for name, entry in self._iter_counter_candidates(obj0):
+            if "[" not in name or not name.endswith("]"):
+                continue
+            list_name, idx_text = name[:-1].split("[", 1)
+            try:
+                index = int(idx_text)
+            except ValueError:
+                continue
+
+            entry_ifname = self._get_ifname(obj0, list_name=list_name, index=index)
+            if entry_ifname and entry_ifname.lower() == ifname.lower():
+                bytes_pair = self._get_bytes(entry)
+                if bytes_pair is not None:
+                    rx, tx = bytes_pair
+                    return list_name, index, rx, tx
+        return None
+
+    async def async_get_available_interfaces(self) -> list[str]:
+        """Get list of available interfaces."""
+        status = await self._get_traffic_status()
+        obj0 = (status.get("Object") or [{}])[0]
+        if not isinstance(obj0, dict):
+            return []
+
+        interfaces = []
+        for name, entry in self._iter_counter_candidates(obj0):
+            if "[" not in name or not name.endswith("]"):
+                continue
+            list_name, idx_text = name[:-1].split("[", 1)
+            try:
+                index = int(idx_text)
+            except ValueError:
+                continue
+
+            ifname = self._get_ifname(obj0, list_name=list_name, index=index)
+            if ifname:
+                interfaces.append(ifname)
+
+        return sorted(set(interfaces))
+
     @staticmethod
     def _extract_uptime_seconds(obj0: dict[str, Any]) -> int | None:
         """Extract system uptime from interface uptime fields."""
@@ -443,51 +498,64 @@ class ZyxelModemAPI:
     async def async_get_traffic_rate(
         self, interval_s: float = 1.0
     ) -> dict[str, Any]:
-        """Get current traffic rate."""
-        # First measurement
-        s0 = await self._get_traffic_status()
-        t0 = time.monotonic()
-        obj0_0 = (s0.get("Object") or [{}])[0]
-        if not isinstance(obj0_0, dict):
+        """Get current traffic rate using stored previous measurement.
+        
+        On first call, stores the initial measurement and returns None for rates.
+        On subsequent calls, uses the stored previous measurement to calculate rate.
+        """
+        # Get current measurement
+        status = await self._get_traffic_status()
+        current_time = time.monotonic()
+        obj0 = (status.get("Object") or [{}])[0]
+        if not isinstance(obj0, dict):
             raise ZyxelModemAPIError("Unexpected Traffic_Status structure")
 
-        list_name0, index0, rx0, tx0, ifname0 = self._pick_best_iface(obj0_0)
+        # Find the selected interface
+        result = self._find_interface_by_name(obj0, self.selected_interface)
+        if result is None:
+            raise ZyxelModemAPIError(
+                f"Interface '{self.selected_interface}' not found. "
+                "Please check your interface selection in the integration settings."
+            )
+        
+        list_name, index, rx_current, tx_current = result
+        iface_label = f"{list_name}[{index}] ({self.selected_interface})"
 
-        # Wait for interval
-        await asyncio.sleep(interval_s)
+        # If no previous measurement exists, store current and return None
+        if self._prev_measurement is None:
+            self._prev_measurement = Measurement(
+                rx=rx_current,
+                tx=tx_current,
+                timestamp=current_time,
+            )
+            
+            return {
+                "rx_mbps": None,
+                "tx_mbps": None,
+                "interface": iface_label,
+            }
 
-        # Second measurement
-        s1 = await self._get_traffic_status()
-        t1 = time.monotonic()
-        obj0_1 = (s1.get("Object") or [{}])[0]
-        if not isinstance(obj0_1, dict):
-            raise ZyxelModemAPIError("Unexpected Traffic_Status structure")
+        # Calculate rates using previous measurement
+        rx_prev = self._prev_measurement.rx
+        tx_prev = self._prev_measurement.tx
+        time_prev = self._prev_measurement.timestamp
 
-        # Try to read same selector
-        bytes1 = self._read_selector(obj0_1, list_name0, index0)
-        if bytes1 is None:
-            list_name1, index1, rx1, tx1, ifname1 = self._pick_best_iface(obj0_1)
-            list_name, index, ifname = list_name1, index1, ifname1
-        else:
-            rx1, tx1 = bytes1
-            list_name, index, ifname = list_name0, index0, ifname0
-
-        # Calculate rates in bytes per second using the actual elapsed time.
-        # (Request/response time adds overhead beyond asyncio.sleep(interval_s).)
-        dt = max(0.001, t1 - t0)
-        rx_Bps = max(0.0, (rx1 - rx0) / dt)
-        tx_Bps = max(0.0, (tx1 - tx0) / dt)
+        dt = max(0.001, current_time - time_prev)
+        rx_Bps = max(0.0, (rx_current - rx_prev) / dt)
+        tx_Bps = max(0.0, (tx_current - tx_prev) / dt)
 
         # Convert to Mbit/s (decimal): 1 Mbit/s = 1,000,000 bits/s
         rx_mbps = (rx_Bps * 8.0) / 1_000_000
         tx_mbps = (tx_Bps * 8.0) / 1_000_000
 
-        iface_label = f"{list_name}[{index}]"
-        if ifname:
-            iface_label += f" ({ifname})"
+        # Update stored measurement for next call
+        self._prev_measurement = Measurement(
+            rx=rx_current,
+            tx=tx_current,
+            timestamp=current_time,
+        )
 
         return {
-            "dt_s": dt,
             "rx_mbps": rx_mbps,
             "tx_mbps": tx_mbps,
             "interface": iface_label,

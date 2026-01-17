@@ -8,14 +8,23 @@
           "host": "IP Address",
           "username": "Username",
           "password": "Password",
-          "scan_interval": "Update Interval (seconds)",
-          "ifname_contains": "Interface Name Filter (optional)"
+          "scan_interval": "Update Interval (seconds)"
+        }
+      },
+      "interface": {
+        "title": "Select Network Interface",
+        "description": "Select the interface to monitor traffic (found: {interfaces})",
+        "data": {
+          "interface": "Network Interface"
         }
       }
     },
     "error": {
       "auth_failed": "Authentication failed. Check your credentials.",
-      "cannot_connect": "Unable to connect to the modem. Check the IP address and network connection."
+      "cannot_connect": "Unable to connect to the modem. Check the IP address and network connection.",
+      "no_interfaces": "No network interfaces found on the modem.",
+      "interface_error": "Failed to retrieve data from the selected interface.",
+      "unknown": "Unknown error occurred."
     },
     "abort": {
       "already_configured": "This modem is already configured."
@@ -25,9 +34,10 @@
     "step": {
       "init": {
         "title": "Zyxel Modem Options",
-        "description": "Configure update interval",
+        "description": "Configure update interval and interface",
         "data": {
-          "scan_interval": "Update Interval (seconds)"
+          "scan_interval": "Update Interval (seconds)",
+          "interface": "Network Interface (e.g., ptm0.2, atm0, eth0)"
         }
       }
     }
